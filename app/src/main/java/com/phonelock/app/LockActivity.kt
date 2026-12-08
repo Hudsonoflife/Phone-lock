@@ -1,31 +1,26 @@
 package com.phonelock.app
 
 import android.annotation.SuppressLint
-import android.app.admin.DevicePolicyManager
-import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
 import android.os.CountDownTimer
+import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
 import androidx.appcompat.app.AppCompatActivity
 import com.phonelock.app.databinding.ActivityLockBinding
 import java.util.concurrent.TimeUnit
 
-/**
- * Full-screen, distraction-blocking lock.
- *
- * Enforcement is via Android's screen-pinning (startLockTask). This is the
- * standard, safe mechanism self-control apps use: it keeps this screen on
- * top and suppresses Home/Recents/notifications while pinned. It is NOT an
- * unremovable lock — Android always lets the user unpin by holding
- * Back + Recents together (a few seconds), and Device Admin can always be
- * removed from Settings. That escape hatch is intentional: it's what stops
- * a bug here from ever permanently locking someone out of their phone.
- */
 class LockActivity : AppCompatActivity() {
+
+    companion object {
+        private const val EARLY_EXIT_UNLOCKS_AFTER_MS = 60 * 60 * 1000L
+        private const val HOLD_TO_EXIT_MS = 10 * 60 * 1000L
+    }
 
     private lateinit var binding: ActivityLockBinding
     private var countDownTimer: CountDownTimer? = null
+    private var holdTimer: CountDownTimer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -45,9 +40,20 @@ class LockActivity : AppCompatActivity() {
 
         startLockTaskIfPossible()
         startCountdown()
+        updateEarlyExitVisibility()
 
-        binding.endEarlyButton.setOnClickListener {
-            showDeactivateFlow()
+        binding.endEarlyButton.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    startHoldTimer()
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    cancelHoldTimer()
+                    true
+                }
+                else -> false
+            }
         }
     }
 
@@ -56,8 +62,6 @@ class LockActivity : AppCompatActivity() {
         try {
             startLockTask()
         } catch (_: Exception) {
-            // Screen pinning unavailable (e.g. restricted profile); lock screen
-            // still shows full-screen and re-launches itself if backgrounded.
         }
     }
 
@@ -73,12 +77,28 @@ class LockActivity : AppCompatActivity() {
                 val m = TimeUnit.MILLISECONDS.toMinutes(msLeft) % 60
                 val s = TimeUnit.MILLISECONDS.toSeconds(msLeft) % 60
                 binding.countdownText.text = String.format("%02d:%02d:%02d", h, m, s)
+                updateEarlyExitVisibility()
             }
 
             override fun onFinish() {
                 unlock()
             }
         }.start()
+    }
+
+    private fun updateEarlyExitVisibility() {
+        val startedAt = LockState.lockStartAt(this)
+        val elapsed = System.currentTimeMillis() - startedAt
+        val unlocked = elapsed >= EARLY_EXIT_UNLOCKS_AFTER_MS
+
+        if (unlocked) {
+            if (binding.endEarlyButton.visibility != View.VISIBLE) {
+                binding.endEarlyButton.visibility = View.VISIBLE
+            }
+        } else {
+            binding.endEarlyButton.visibility = View.GONE
+            binding.holdProgressText.visibility = View.GONE
+        }
     }
 
     private fun unlock() {
@@ -91,33 +111,41 @@ class LockActivity : AppCompatActivity() {
         finish()
     }
 
-    /**
-     * Deliberately slow "I really mean it" exit: holding this button 10 full
-     * seconds ends the lock early. Nothing shorter works. This is the
-     * in-app equivalent of the OS-level escape hatches (unpin gesture,
-     * removing device admin) — always available, never instant.
-     */
-    private fun showDeactivateFlow() {
-        binding.endEarlyButton.isEnabled = false
-        binding.holdProgressText.visibility = android.view.View.VISIBLE
-        object : CountDownTimer(10_000, 200) {
+    private fun startHoldTimer() {
+        if (holdTimer != null) return
+        binding.holdProgressText.visibility = View.VISIBLE
+        holdTimer = object : CountDownTimer(HOLD_TO_EXIT_MS, 1000) {
             override fun onTick(msLeft: Long) {
+                val m = TimeUnit.MILLISECONDS.toMinutes(msLeft)
+                val s = TimeUnit.MILLISECONDS.toSeconds(msLeft) % 60
                 binding.holdProgressText.text =
-                    "Keep holding… ${(msLeft / 1000) + 1}s"
+                    String.format("Keep holding… %02d:%02d", m, s)
             }
 
             override fun onFinish() {
+                holdTimer = null
                 unlock()
             }
         }.start()
     }
 
+    private fun cancelHoldTimer() {
+        holdTimer?.cancel()
+        holdTimer = null
+        binding.holdProgressText.visibility = View.GONE
+    }
+
     override fun onBackPressed() {
-        // Swallow back presses while locked.
+    }
+
+    override fun onPause() {
+        super.onPause()
+        cancelHoldTimer()
     }
 
     override fun onDestroy() {
         countDownTimer?.cancel()
+        holdTimer?.cancel()
         super.onDestroy()
     }
 }

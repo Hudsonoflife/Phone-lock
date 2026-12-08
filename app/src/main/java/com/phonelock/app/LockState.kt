@@ -2,15 +2,11 @@ package com.phonelock.app
 
 import android.content.Context
 
-/**
- * Tiny wrapper around SharedPreferences holding:
- *  - whether a lock is currently active, and when it ends
- *  - the next scheduled lock time (set by the user for "tomorrow")
- */
 object LockState {
     private const val PREFS = "phonelock_prefs"
-    private const val KEY_LOCK_END_AT = "lock_end_at"       // epoch millis, 0 = not locked
-    private const val KEY_NEXT_LOCK_AT = "next_lock_at"     // epoch millis, 0 = none scheduled
+    private const val KEY_LOCK_END_AT = "lock_end_at"
+    private const val KEY_LOCK_START_AT = "lock_start_at"
+    private const val KEY_NEXT_LOCK_AT = "next_lock_at"
     private const val KEY_LOCK_DURATION_MIN = "lock_duration_min"
 
     fun prefs(context: Context) =
@@ -23,9 +19,13 @@ object LockState {
 
     fun lockEndAt(context: Context): Long = prefs(context).getLong(KEY_LOCK_END_AT, 0L)
 
+    fun lockStartAt(context: Context): Long = prefs(context).getLong(KEY_LOCK_START_AT, 0L)
+
     fun startLock(context: Context, durationMinutes: Int) {
-        val endAt = System.currentTimeMillis() + durationMinutes * 60_000L
+        val now = System.currentTimeMillis()
+        val endAt = now + durationMinutes * 60_000L
         prefs(context).edit()
+            .putLong(KEY_LOCK_START_AT, now)
             .putLong(KEY_LOCK_END_AT, endAt)
             .putInt(KEY_LOCK_DURATION_MIN, durationMinutes)
             .apply()
